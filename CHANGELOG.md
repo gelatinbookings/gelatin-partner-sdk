@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-alpha.11
+
+Additive: every call and field from alpha.10 works as before, and no field was removed or changed type or value. Two new calls let an organizer invite a DJ who isn't in your catalog and follow the invite until the DJ can be booked.
+
+### New
+
+- **`inviteTalent(eventId, input)`**: an organizer invites a DJ who isn't in your catalog (`TalentInviteRequest`). Send the DJ's name and email with the organizer and event a booking sends; Gelatin emails the invitation and you send none. No offer travels with it. Answers `sent`, `already_invited`, or `already_on_gelatin` with the DJ's catalog `dj_id` when they are already yours to book. Refusals: `invite_limit_reached` (409), `event_started` (400) and `conflict` (409). Needs `requests:write`.
+- **`getEventTalentInvites(eventId, { ifNoneMatch })`**: each invite sent for an event with its `status` (`invited`, `joined`, `bookable`, `expired`). `dj_id` is the catalog id at `bookable` and `null` before it. Conditional like `getEventLineup`. Needs `bookings:read`.
+- **`DjOffer.terms`** (`NightTerms`): the terms of the night beside the guaranteed fee: `bar_share`, `door` (`artist`, `room` or `split`, with an optional note) and `provided` (`sound`, `booth`, `lighting`, `hospitality`, `guest_list`, with an optional note). All optional; leave `terms` out for a flat fee.
+- **`EventQuoteLine.terms`**: each quoted DJ's terms as you sent them, `null` on a flat fee.
+- **`DjBookingStatus.booking_id`**: the `booking_id` the submission answered with for that DJ, now in `getEventBookings` too, so `cancelBooking` can be called from a status read.
+- **`Money.gelatin_charge_cents`** and **`Money.paid_directly_cents`** on a Make a Deal request's `amount`, and **`EventQuoteLine.deal`** and **`EventQuoteLine.paid_directly_cents`** on the quote. Confirm & Book sends neither and reads `confirm_and_book` and 0.
+
+Against an older server that sends none of the new fields, the client reads `null` (or the Confirm & Book defaults).
+
+### Behaviour
+
+- Make a Deal holds Gelatin's service fee. The organizer's card is held when the offer goes out, through the same payment session as Confirm & Book, and charged when the DJ accepts; a decline or expiry releases it. The DJ's fee is still paid directly.
+- On standard fee terms, card processing comes out of the DJ's payout, so a Confirm & Book line's `processing_fee_cents` is 0. An offer made on older terms keeps them.
+
 ## 0.1.0-alpha.10
 
 Additive: every call and field from alpha.9 works as before, and no field was removed or changed type or value. One new call reads the quote to show before the organizer pays.

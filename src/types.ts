@@ -26,6 +26,10 @@ export interface Money {
   /** Lowercase ISO 4217 code, for example `"usd"`. */
   currency: string;
   total_cents: number;
+  /** Make a Deal only: what Gelatin charges the organizer's card, its service fee. Held when the offer goes out, charged when the DJ accepts, never refunded once charged. */
+  gelatin_charge_cents?: number;
+  /** Make a Deal only: the DJ's fee, paid by the organizer to the DJ directly. Equal to `total_cents`. */
+  paid_directly_cents?: number;
 }
 
 // ─── 1. listDjs ─────────────────────────────────────────────────────────────
@@ -299,6 +303,90 @@ export interface CityWaitlistResult {
   city: { name: string; region: string; label: string };
 }
 
+// ─── inviteTalent (a DJ who isn't on Gelatin yet) ───────────────────────────
+
+/**
+ * The event an invitation names. `EventDetails` fits as it is, so build the
+ * event once for an invite and for the booking that follows.
+ */
+export interface TalentInviteEvent {
+  name: string;
+  /** ISO 8601 with an offset. An event that has already started can't be invited to. */
+  starts_at: string;
+  /** ISO 8601 with an offset; after `starts_at`. */
+  ends_at?: string;
+  /** IANA time zone. The invitation states the date and time on this clock. */
+  time_zone: string;
+  venue_name: string;
+  /** Accepted because a booking carries it. An invitation never shows a street address. */
+  venue_address?: string;
+  /** The event's city as you'd show it, such as `"Savannah, GA"`. Any city; up to 100 characters. */
+  city?: string;
+}
+
+/** An organizer asks Gelatin to invite a DJ who isn't in your catalog. */
+export interface TalentInviteRequest {
+  /**
+   * The organizer who is inviting. The same `Organizer` a booking sends;
+   * `email_verified` and `community_ref` are accepted and not read. When the
+   * DJ can be booked, Gelatin emails this address once.
+   */
+  organizer: Organizer;
+  event: TalentInviteEvent;
+  talent: {
+    /** DJs only for now. */
+    role?: "dj";
+    /** The DJ's name as the organizer typed it, up to 200 characters. */
+    name: string;
+    /** Where Gelatin sends the invitation. Not the organizer's own address. */
+    email: string;
+  };
+  /** The organizer's own words to the DJ, shown as a quote: plain text, up to 500 characters. */
+  note?: string;
+}
+
+/**
+ * `sent`: Gelatin emailed the DJ (it sends the only email; send none yourself).
+ * `already_invited`: this event already has a live invite for that address; nothing was sent again.
+ * `already_on_gelatin`: the DJ is already in your catalog. Nothing was sent;
+ * `dj_id` is the id `listDjs` returns, so offer them the night with it.
+ */
+export type TalentInviteResult =
+  | { status: "sent" | "already_invited"; invite_id: string }
+  | { status: "already_on_gelatin"; dj_id: string };
+
+/**
+ * `invited`: emailed, not on Gelatin yet. `joined`: has a DJ profile, can't be
+ * booked yet (payouts usually). `bookable`: in your catalog. `expired`: the
+ * event started before they joined.
+ */
+export type TalentInviteStatus = "invited" | "joined" | "bookable" | "expired";
+
+/** One invite as you sent it, plus where it stands. Nothing about the DJ's account until `bookable`. */
+export interface TalentInvite {
+  invite_id: string;
+  /** The name you sent. */
+  name: string;
+  /** The email you sent, lower-cased. */
+  email: string;
+  /** When the invite was created, as a UTC ISO 8601 instant. */
+  sent_at: string;
+  status: TalentInviteStatus;
+  /** At `bookable`, the id `listDjs` returns, ready for a booking request. Null before that. */
+  dj_id: string | null;
+}
+
+/** Every invite sent for one of your events, oldest first. Empty when none was sent. */
+export interface EventTalentInvites {
+  external_event_id: string;
+  invites: TalentInvite[];
+}
+
+/** `getEventTalentInvites` result, revalidated with `ifNoneMatch` like `getEventLineup`. */
+export type ConditionalEventTalentInvites =
+  | { modified: false; etag: string | null }
+  | { modified: true; etag: string | null; data: EventTalentInvites };
+
 // ─── listGenres (feeds listDjs) ─────────────────────────────────────────────
 
 export interface GenreQuery {
@@ -361,20 +449,47 @@ export interface EventDetails {
 }
 
 /** The organizer's first offer to one DJ. */
+/** Who takes the door on the night. */
+export type DoorTaker = "artist" | "room" | "split";
+/** What the room supplies for the set. */
+export type ProvidedItem = "sound" | "booth" | "lighting" | "hospitality" | "guest_list";
+
+/**
+ * The terms of the night beside the guaranteed fee. Every part is optional,
+ * but send at least one, or leave `terms` out for a flat fee. The DJ accepts
+ * the whole deal. Bar share and door are recorded as stated and settled
+ * between the organizer and the DJ on the night, not through Gelatin.
+ */
+export interface NightTerms {
+  /** A share of the bar over a minimum: `(bar − minimum_cents) × percent / 100`, never negative. `percent` is a whole number, 1–100. */
+  bar_share?: { percent: number; minimum_cents: number };
+  /** Who takes the door, with an optional note of up to 200 characters. */
+  door?: { taker: DoorTaker; note?: string };
+  /** What the room supplies: each item at most once, with an optional note of up to 200 characters. */
+  provided?: { items: ProvidedItem[]; note?: string };
+}
+
 export interface DjOffer {
   /** Lowercase ISO 4217 code, for example `"usd"`. */
   currency: string;
-  /** What the DJ is paid, in cents. Gelatin adds its own fees on top; see the result's `total_cents`. */
+  /**
+   * What the DJ is paid, in cents: the guarantee. Gelatin adds its own fees on
+   * top; see the result's `total_cents`. A partner with the $200 guarantee floor
+   * switched on can't send less than 20000.
+   */
   dj_fee_cents: number;
   /** An optional message to the DJ. */
   note?: string;
+  /** The terms of the night beside the fee. A counter changes the fee only; these carry forward. */
+  terms?: NightTerms;
 }
 
 /**
  * How the organizer pays. `confirm_and_book` (the default): a card hold,
- * charged when the DJ accepts. `make_a_deal`: no hold and no charge; the
- * organizer pays the DJ directly, and while their community owes a DJ it can't
- * add talent. Make a Deal is enabled per partner.
+ * charged when the DJ accepts. `make_a_deal`: the card holds Gelatin's $7
+ * service fee alone, charged when the DJ accepts and never refunded once
+ * charged; the organizer pays the DJ's fee directly, and while their community
+ * owes a DJ it can't add talent. Make a Deal is enabled per partner.
  */
 export type PartnerDeal = "confirm_and_book" | "make_a_deal";
 
@@ -580,6 +695,11 @@ export interface BookingAction {
 export interface DjBookingStatus {
   external_request_id: string;
   request_id: string;
+  /**
+   * The same `BookingRequestEngagement.booking_id`: pass it to `cancelBooking` and to test
+   * answers. Null only from an older server that predates it.
+   */
+  booking_id: string | null;
   dj_id: string;
   status: PartnerBookingStatus;
   /** Goes up each time the offer changes. */
@@ -590,7 +710,8 @@ export interface DjBookingStatus {
   amount: Money | null;
   /**
    * Confirm & Book (a card hold, charged when the DJ accepts) or Make a Deal
-   * (no hold; the organizer pays the DJ directly and the amount is the DJ's fee).
+   * (the card holds Gelatin's $7; the organizer pays the DJ directly, and the
+   * amount's total is the DJ's fee).
    * Sent only for Make a Deal; read absent as confirm_and_book.
    */
   deal?: PartnerDeal;
@@ -854,6 +975,16 @@ export interface EventQuoteLine {
   charged: "dj_accepts" | "on_hold";
   /** When the DJ must answer by; an unanswered hold is released then. ISO 8601. */
   respond_by: string;
+  /** The offer's terms of the night, as you sent them; `null` on a flat-fee offer. */
+  terms: NightTerms | null;
+  /**
+   * How this DJ is paid. On `make_a_deal` the card holds Gelatin's
+   * service fee alone, so `dj_fee_cents` is 0; the DJ's fee is
+   * `paid_directly_cents`, paid by the organizer to the DJ outside Gelatin.
+   */
+  deal: PartnerDeal;
+  /** Make a Deal's fee, paid to the DJ directly; 0 on Confirm & Book. */
+  paid_directly_cents: number;
 }
 
 /**
