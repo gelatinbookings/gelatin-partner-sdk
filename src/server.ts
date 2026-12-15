@@ -1,4 +1,5 @@
 import type {
+  Money,
   AttendanceAggregate,
   AttendanceResult,
   AuthorizationAction,
@@ -13,6 +14,7 @@ import type {
   ConditionalEventBookings,
   ConditionalDjAvailability,
   ConditionalEventLineup,
+  ConditionalEventTalentInvites,
   ConditionalPartnerDj,
   DjAlternates,
   DjAvailability,
@@ -24,11 +26,13 @@ import type {
   EventChange,
   EventChangeResult,
   EventLineup,
+  EventTalentInvites,
   GenreDirectory,
   GenreQuery,
   LineupStatus,
   OrganizerStanding,
   EventQuote,
+  NightTerms,
   PartnerDeal,
   PortalLaunchRequest,
   PortalLaunchResult,
@@ -41,6 +45,9 @@ import type {
   PartnerDjDetail,
   PublicDj,
   SubmissionResult,
+  TalentInviteRequest,
+  TalentInviteResult,
+  TalentInviteStatus,
 } from "./types.js";
 
 export type PartnerClientOptions = {
@@ -131,9 +138,15 @@ function literal<T extends string>(value: unknown, allowed: Set<T>): T {
   return value as T;
 }
 
-function amount(value: unknown): { currency: string; total_cents: number } {
+function amount(value: unknown): Money {
   const row = object(value);
-  return { currency: string(row.currency), total_cents: integer(row.total_cents) };
+  return {
+    currency: string(row.currency),
+    total_cents: integer(row.total_cents),
+    // Make a Deal only; an older server and Confirm & Book send neither.
+    ...(row.gelatin_charge_cents === undefined ? {} : { gelatin_charge_cents: integer(row.gelatin_charge_cents) }),
+    ...(row.paid_directly_cents === undefined ? {} : { paid_directly_cents: integer(row.paid_directly_cents) }),
+  };
 }
 
 function publicDj(item: unknown): PublicDj {
@@ -211,6 +224,39 @@ function cityWaitlistResult(value: unknown): CityWaitlistResult {
   if (body.status !== "subscribed" && body.status !== "already_subscribed") return invalidResponse();
   const city = object(body.city);
   return { status: body.status, city: { name: string(city.name), region: string(city.region), label: string(city.label) } };
+}
+
+const TALENT_INVITE_STATUSES = new Set<TalentInviteStatus>(["invited", "joined", "bookable", "expired"]);
+
+function talentInviteResult(value: unknown): TalentInviteResult {
+  const body = object(value);
+  if (body.status === "already_on_gelatin") {
+    if (body.invite_id !== undefined) return invalidResponse();
+    return { status: body.status, dj_id: string(body.dj_id) };
+  }
+  if (body.status !== "sent" && body.status !== "already_invited") return invalidResponse();
+  return { status: body.status, invite_id: string(body.invite_id) };
+}
+
+function eventTalentInvites(value: unknown): EventTalentInvites {
+  const body = object(value);
+  return {
+    external_event_id: string(body.external_event_id),
+    invites: array(body.invites).map((item) => {
+      const row = object(item);
+      const status = literal(row.status, TALENT_INVITE_STATUSES);
+      // A DJ id comes with `bookable` and never before it.
+      if ((status === "bookable") !== (row.dj_id !== undefined && row.dj_id !== null)) return invalidResponse();
+      return {
+        invite_id: string(row.invite_id),
+        name: string(row.name),
+        email: string(row.email),
+        sent_at: string(row.sent_at),
+        status,
+        dj_id: status === "bookable" ? string(row.dj_id) : null,
+      };
+    }),
+  };
 }
 
 function genreDirectory(value: unknown): GenreDirectory {
@@ -307,6 +353,29 @@ function organizerStanding(value: unknown): OrganizerStanding {
 const CANCELLATION_BLOCKS = new Set(["event_started", "already_cancelled", "already_completed", "not_cancellable"] as const);
 const CANCELLATION_RULES = new Set(["free_before_acceptance", "full_refund_7_days", "half_2_to_7_days", "dj_keeps_fee_under_48_hours"] as const);
 
+const DOOR_TAKERS = new Set(["artist", "room", "split"] as const);
+const PROVIDED_ITEMS = new Set(["sound", "booth", "lighting", "hospitality", "guest_list"] as const);
+
+/** An offer's terms of the night; refuses anything outside the published shape. */
+function nightTerms(value: unknown): NightTerms {
+  const body = object(value);
+  const terms: NightTerms = {};
+  const note = (raw: unknown) => (raw === undefined ? {} : { note: string(raw) });
+  if (body.bar_share !== undefined) {
+    const share = object(body.bar_share);
+    terms.bar_share = { percent: integer(share.percent), minimum_cents: integer(share.minimum_cents) };
+  }
+  if (body.door !== undefined) {
+    const door = object(body.door);
+    terms.door = { taker: literal(door.taker, DOOR_TAKERS), ...note(door.note) };
+  }
+  if (body.provided !== undefined) {
+    const provided = object(body.provided);
+    terms.provided = { items: array(provided.items).map((item) => literal(item, PROVIDED_ITEMS)), ...note(provided.note) };
+  }
+  return terms;
+}
+
 function eventQuote(value: unknown): EventQuote {
   const body = object(value);
   const event = object(body.event);
@@ -332,6 +401,12 @@ function eventQuote(value: unknown): EventQuote {
         total_cents: integer(row.total_cents),
         charged: literal(row.charged, new Set(["dj_accepts", "on_hold"] as const)),
         respond_by: string(row.respond_by),
+        // An older server sends no terms: read that as a flat fee.
+        terms: row.terms === undefined || row.terms === null ? null : nightTerms(row.terms),
+        // A Make a Deal line holds Gelatin's service fee alone; the DJ's fee is paid directly.
+        // An older server sends neither: its lines are all Confirm & Book.
+        deal: row.deal === undefined ? "confirm_and_book" as const : literal(row.deal, DEALS),
+        paid_directly_cents: row.paid_directly_cents === undefined ? 0 : integer(row.paid_directly_cents),
       };
     }),
     dj_fee_cents: integer(body.dj_fee_cents),
@@ -410,6 +485,8 @@ function eventBookings(value: unknown): EventBookings {
           return {
             external_request_id: string(row.external_request_id),
             request_id: string(row.request_id),
+            // Additive: a server that predates booking_id sends none.
+            booking_id: row.booking_id === undefined ? null : string(row.booking_id),
             dj_id: string(row.dj_id),
             status: literal(row.status, STATUSES),
             offer_revision: integer(row.offer_revision),
@@ -797,6 +874,40 @@ export function createPartnerClient(options: PartnerClientOptions) {
     async joinCityWaitlist(input: CityWaitlistRequest, options: DefaultedWriteOptions = {}): Promise<CityWaitlistResult> {
       const idempotencyKey = options.idempotencyKey ?? randomKey();
       return json(await request("city-waitlist", "POST", input, { ...options, idempotencyKey }), cityWaitlistResult);
+    },
+    /**
+     * Mounted route. An organizer wants a DJ who isn't in your catalog: send
+     * the DJ's name and email and Gelatin emails them an invitation naming
+     * the organizer, the event and the date. Gelatin sends the only email;
+     * send none yourself. The invite carries no offer: once the DJ is
+     * `bookable` (see `getEventTalentInvites`), book them like any catalog DJ.
+     *
+     * A DJ already in your catalog answers `already_on_gelatin` with their
+     * `dj_id` and is not emailed. A repeat for the same event and email
+     * answers `already_invited`. Refusals to show the organizer, by
+     * `PartnerApiError.code`: `invite_limit_reached` (409; an organizer sends
+     * at most 10 a day and an event holds at most 5 open invites),
+     * `event_started` (400) and `conflict` (409; the event belongs to
+     * another organizer). None is retried. Needs the `requests:write` scope
+     * and counts against your write quota.
+     */
+    async inviteTalent(eventId: string, input: TalentInviteRequest, options: DefaultedWriteOptions = {}): Promise<TalentInviteResult> {
+      const idempotencyKey = options.idempotencyKey ?? randomKey();
+      return json(await request(`events/${externalId(eventId)}/talent-invites`, "POST", input, { ...options, idempotencyKey }), talentInviteResult);
+    },
+    /**
+     * Mounted route. Every invite sent for one event and where each stands:
+     * `invited`, `joined`, `bookable` or `expired`. Before `bookable` you get
+     * back only the name and email you sent; at `bookable`, `dj_id` is the
+     * id `listDjs` returns. An event with no invites answers an empty list.
+     * Gelatin emails the organizer once when a DJ becomes bookable, so poll
+     * this only while the organizer's page is open. Needs `bookings:read`.
+     */
+    async getEventTalentInvites(eventId: string, options: ReadOptions & { ifNoneMatch?: string } = {}): Promise<ConditionalEventTalentInvites> {
+      const response = await request(`events/${externalId(eventId)}/talent-invites`, "GET", undefined, options);
+      const etag = response.headers.get("ETag");
+      if (response.status === 304) return { modified: false, etag };
+      return { modified: true, etag, data: await json(response, eventTalentInvites) };
     },
     /**
      * Mounted route. The genres your catalog's DJs list, each with its DJ

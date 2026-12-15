@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gelatin Partner DJ Booking API",
-    "version": "0.1.0-alpha.5",
+    "version": "0.1.0-alpha.11",
     "description": "Partner-scoped HTTP API for listing Gelatin DJs, submitting booking requests, handing organizers to Gelatin's hosted booking page, and reading booking status. Pre-release: the contract may change before 1.0."
   },
   "x-contract-status": "pre-release",
@@ -2067,6 +2067,210 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/partners/{partner}/events/{external_event_id}/talent-invites": {
+      "post": {
+        "summary": "Invite a DJ who isn't on Gelatin (mounted)",
+        "description": "Requires `requests:write` and counts against the partner's write quota. An organizer wants a DJ who isn't in your catalog: send the DJ's name and email, with the organizer and event a booking request sends, and Gelatin emails the DJ an invitation naming the organizer, the event, the date and the venue, with the organizer's note quoted. Gelatin sends the only email; send none yourself. The invite carries no offer or fee. Once the DJ has joined and set up payouts they are in your catalog, and you book them with a booking request like any other DJ.\n\nOne live invite exists per partner, event and email, so a repeat answers `already_invited` and sends nothing. A DJ already in your catalog answers `already_on_gelatin` with their `dj_id` and is not emailed. A DJ who has a Gelatin account but isn't in your catalog answers `sent` like anyone else, so the answer never says whether an address has an account. An address that asked Gelatin to stop invitations also answers `sent`, and no email goes out. The invite expires when the event starts. Gelatin sends no reminder. The response never contains the email. Responses use Cache-Control: private, no-store.",
+        "operationId": "inviteTalent",
+        "security": [
+          {
+            "PartnerBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "partner",
+            "in": "path",
+            "required": true,
+            "description": "Partner slug; the bearer key must be scoped to this same partner.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "external_event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Required on every write. An invite is already one row per event and email, so a retry with any key lands on the same invite.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TalentInviteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`already_invited`: this event already has a live invite for that email; nothing was sent again. `already_on_gelatin`: the DJ is already in your catalog; nothing was sent, and `dj_id` is ready for a booking request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalentInviteResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "`sent`: the invite was created and Gelatin emailed the DJ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalentInviteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the body is invalid or over 8 KiB, has unknown fields, an email is not an address of at most 254 characters, the DJ's email is the organizer's own, the note is over 500 characters or has control characters, the time zone is not an IANA zone, or the `Idempotency-Key` header is missing or longer than 255 characters. `event_started`: `event.starts_at` is not in the future. `invalid_query`: the URL has query parameters. Fields are never echoed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "`invite_limit_reached`: the organizer has sent ten invites in the last 24 hours, or the event already has five open invites. Not retried; show it to the organizer. `conflict`: this `external_event_id` belongs to another organizer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "`temporarily_unavailable` with `Retry-After: 30`: retry; a repeat lands on the same invite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Read an event's talent invites (mounted)",
+        "description": "Requires `bookings:read`. Every invite sent for one of your events, oldest first, each with where it stands. `invited`: emailed, not on Gelatin yet. `joined`: the DJ has a Gelatin DJ profile under the invited email but can't be booked yet, usually because payouts aren't set up. `bookable`: the DJ is in your catalog; `dj_id` is the id listPartnerDjs returns and a booking request takes it as is. `expired`: the event started before the DJ joined. Before `bookable` an invite carries only the name and email you sent. An event with no invites, or one Gelatin has never seen, answers an empty list. Gelatin emails the organizer once when a DJ they invited becomes bookable, so poll this only while the organizer's page is open. ETag and If-None-Match return 304 with no body. Responses use Cache-Control: private, no-store.",
+        "operationId": "getEventTalentInvites",
+        "security": [
+          {
+            "PartnerBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "partner",
+            "in": "path",
+            "required": true,
+            "description": "Partner slug; the bearer key must be scoped to this same partner.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "external_event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The event's invites",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventTalentInvites"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged; no response body",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the event ID is not a valid external ID. `invalid_query`: the URL has query parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -4493,6 +4697,315 @@
             "description": "Gelatin's Terms of Service, which the organizer agrees to with the quote."
           }
         }
+      },
+      "EventTalentInvites": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "external_event_id",
+          "invites"
+        ],
+        "properties": {
+          "external_event_id": {
+            "type": "string"
+          },
+          "invites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TalentInvite"
+            }
+          }
+        }
+      },
+      "NightTerms": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "The terms of the night beside the guaranteed fee. Every part is optional, but send at least one, or leave `terms` out for a flat fee. The DJ accepts the whole deal. Bar share and door are recorded as stated and settled between the organizer and the DJ on the night, not through Gelatin. A counter changes the fee only; these carry forward unchanged.",
+        "properties": {
+          "bar_share": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "percent",
+              "minimum_cents"
+            ],
+            "description": "A share of the bar over a minimum: (bar − minimum_cents) × percent / 100, never negative.",
+            "properties": {
+              "percent": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "minimum_cents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000
+              }
+            }
+          },
+          "door": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "taker"
+            ],
+            "properties": {
+              "taker": {
+                "type": "string",
+                "enum": [
+                  "artist",
+                  "room",
+                  "split"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Up to 200 characters, as stated. Trimmed; an empty note is no note."
+              }
+            }
+          },
+          "provided": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "items"
+            ],
+            "description": "What the room supplies for the set, each item at most once.",
+            "properties": {
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "sound",
+                    "booth",
+                    "lighting",
+                    "hospitality",
+                    "guest_list"
+                  ]
+                }
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Up to 200 characters, as stated. Trimmed; an empty note is no note."
+              }
+            }
+          }
+        },
+        "example": {
+          "bar_share": {
+            "percent": 10,
+            "minimum_cents": 50000
+          },
+          "door": {
+            "taker": "split",
+            "note": "60/40 after the first 100 heads"
+          },
+          "provided": {
+            "items": [
+              "sound",
+              "booth"
+            ]
+          }
+        }
+      },
+      "TalentInvite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "invite_id",
+          "name",
+          "email",
+          "sent_at",
+          "status"
+        ],
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name you sent."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "The email you sent, lower-cased."
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the invite was created, as a UTC instant."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "invited",
+              "joined",
+              "bookable",
+              "expired"
+            ]
+          },
+          "dj_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present only at `bookable`: the id listPartnerDjs returns."
+          }
+        }
+      },
+      "TalentInviteEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "starts_at",
+          "time_zone",
+          "venue_name"
+        ],
+        "description": "The event the invitation names. The event a booking request sends fits as it is.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 with an offset. Must be in the future."
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 with an offset; after `starts_at`."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "IANA time zone. The invitation states the date and time on this clock."
+          },
+          "venue_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "venue_address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Accepted because a booking carries it. An invitation never shows a street address."
+          },
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The event's city as you would show it, such as \"Savannah, GA\". Any city."
+          }
+        }
+      },
+      "TalentInviteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organizer",
+          "event",
+          "talent"
+        ],
+        "properties": {
+          "organizer": {
+            "$ref": "#/components/schemas/Organizer",
+            "description": "The organizer who is inviting, as a booking request sends them. `email_verified` and `community_ref` are accepted and not read. Gelatin emails this address once when the DJ can be booked."
+          },
+          "event": {
+            "$ref": "#/components/schemas/TalentInviteEvent"
+          },
+          "talent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "email"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "dj"
+                ],
+                "description": "DJs only for now. Defaults to dj."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "The DJ's name as the organizer typed it."
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "maxLength": 254,
+                "description": "Where Gelatin sends the invitation; stored trimmed and lower-cased. Not the organizer's own address."
+              }
+            }
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "The organizer's own words to the DJ, quoted in the invitation. Plain text; line breaks are kept."
+          }
+        }
+      },
+      "TalentInviteResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "invite_id"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "sent",
+                  "already_invited"
+                ]
+              },
+              "invite_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "dj_id"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "already_on_gelatin"
+                ]
+              },
+              "dj_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The id listPartnerDjs returns."
+              }
+            }
+          }
+        ]
       }
     }
   }

@@ -28,6 +28,7 @@ describe("public partner contract", () => {
       "/v1/partners/{partner}/events/{external_event_id}/dj-bookings/{request_id}/alternates",
       "/v1/partners/{partner}/events/{external_event_id}/lineup",
       "/v1/partners/{partner}/events/{external_event_id}/quote",
+      "/v1/partners/{partner}/events/{external_event_id}/talent-invites",
       "/v1/partners/{partner}/launch-sessions",
       "/v1/partners/{partner}/organizers/{community_ref}/standing",
       "/v1/partners/{partner}/payment-sessions",
@@ -46,7 +47,7 @@ describe("public partner contract", () => {
         }
       }
     }
-    expect(ids.size).toBe(20);
+    expect(ids.size).toBe(22);
   });
 
   it("reads a community's standing pull-only, and refuses creates while it owes", () => {
@@ -189,7 +190,7 @@ describe("public partner contract", () => {
       expect(exampleRequest.event.time_zone).toBe("America/New_York");
       const exampleResponse = operation.responses["201"].content["application/json"].examples[name].value;
       const fetcher = vi.fn(async () => Response.json(exampleResponse));
-      const client = createPartnerClient({ baseUrl: "https://api.example.test/v1/partners/acme", apiKey: "gel_test_example", fetch: fetcher });
+      const client = createPartnerClient({ baseUrl: "https://api.example.test/v1/partners/example-partner", apiKey: "gel_test_example", fetch: fetcher });
 
       const result = await client.submitDjRequests(exampleRequest, { idempotencyKey: "stable-intent-1" });
 
@@ -230,6 +231,38 @@ describe("public partner contract", () => {
     expect(Object.keys(described.schemas.BookingRequestResult.properties)).toEqual(expect.arrayContaining(["event_checkout", "event_checkout_error"]));
     expect(schemas.BookingRequestResult.required).toEqual(["group_id", "event_id", "engagements"]);
     expect(schemas.BookingRequestEngagement.required).toEqual(expect.arrayContaining(["request_id", "booking_id", "total_cents", "currency"]));
+  });
+
+  it("describes inviting a DJ who isn't on Gelatin, and reading where each invite stands", () => {
+    type Operation = { operationId: string; parameters: Array<{ name: string; in: string }>; requestBody?: { content: Record<string, { schema: { $ref: string } }> }; responses: Record<string, { description?: string; content?: Record<string, { schema: { $ref: string } }> }> };
+    const path = (spec.paths as Record<string, Record<string, Operation>>)["/v1/partners/{partner}/events/{external_event_id}/talent-invites"];
+    expect(path.post.operationId).toBe("inviteTalent");
+    expect(path.post.requestBody?.content["application/json"].schema.$ref).toBe("#/components/schemas/TalentInviteRequest");
+    expect(path.post.responses["201"].content?.["application/json"].schema.$ref).toBe("#/components/schemas/TalentInviteResult");
+    expect(path.post.responses["200"].content?.["application/json"].schema.$ref).toBe("#/components/schemas/TalentInviteResult");
+    expect(path.post.responses["400"].description).toContain("event_started");
+    expect(path.post.responses["409"].description).toContain("invite_limit_reached");
+    expect(path.post.responses["409"].description).toContain("conflict");
+    expect(Object.keys(path.post.responses)).toEqual(expect.arrayContaining(["200", "201", "400", "401", "403", "409", "429", "503"]));
+    expect(path.get.operationId).toBe("getEventTalentInvites");
+    expect(path.get.parameters.map((parameter) => `${parameter.in}:${parameter.name}`)).toEqual(["path:partner", "path:external_event_id", "header:If-None-Match"]);
+    expect(path.get.responses["200"].content?.["application/json"].schema.$ref).toBe("#/components/schemas/EventTalentInvites");
+    expect(Object.keys(path.get.responses)).toEqual(expect.arrayContaining(["200", "304", "400", "401", "403", "429", "503"]));
+    expect(Object.keys(path.get.responses)).not.toContain("404");
+
+    const schemas = (spec.components as { schemas: Record<string, { additionalProperties?: boolean; required?: string[]; properties?: Record<string, { enum?: string[]; maxLength?: number; $ref?: string }>; oneOf?: Array<{ required: string[]; properties: Record<string, { enum?: string[] }> }> }> }).schemas;
+    expect(schemas.TalentInviteRequest.additionalProperties).toBe(false);
+    expect(schemas.TalentInviteRequest.required).toEqual(["organizer", "event", "talent"]);
+    expect(schemas.TalentInviteRequest.properties?.organizer.$ref).toBe("#/components/schemas/Organizer");
+    expect(schemas.TalentInviteRequest.properties?.note.maxLength).toBe(500);
+    // The invite carries no offer.
+    expect(JSON.stringify(schemas.TalentInviteRequest)).not.toMatch(/fee|cents|currency/);
+    expect(schemas.TalentInviteResult.oneOf?.map((variant) => [variant.properties.status.enum, variant.required])).toEqual([
+      [["sent", "already_invited"], ["status", "invite_id"]],
+      [["already_on_gelatin"], ["status", "dj_id"]],
+    ]);
+    expect(schemas.TalentInvite.properties?.status.enum).toEqual(["invited", "joined", "bookable", "expired"]);
+    expect(schemas.TalentInvite.required).toEqual(["invite_id", "name", "email", "sent_at", "status"]);
   });
 
   it("describes the public lineup as display data with no money or booking identifiers", () => {

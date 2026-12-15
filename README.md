@@ -281,6 +281,49 @@ const { status } = await gelatin.joinCityWaitlist({ email, city: "Boise, ID", co
 // "subscribed" or "already_subscribed"
 ```
 
+### A DJ who isn't on Gelatin yet
+
+When the organizer wants a DJ your catalog doesn't have, take the DJ's name and email and send them with the organizer and event you'd send for a booking. Gelatin emails the DJ an invitation that names the organizer, the event, the date and the venue, and quotes the note. Gelatin sends the only email, so send none yourself. The invite carries no offer: you book the DJ the usual way once they can be booked. It needs the `requests:write` scope and counts against your write quota.
+
+```ts
+const result = await gelatin.inviteTalent("event_123", {
+  organizer, // the same Organizer a booking sends
+  event,     // the same EventDetails, plus an optional `city`
+  talent: { name: "Marcus Webb", email: "marcus@example.com" },
+  note: "Two hours of house to open the night.", // optional, up to 500 characters
+});
+
+if (result.status === "already_on_gelatin") {
+  // Already in your catalog, and not emailed. result.dj_id is ready for submitBookingRequests.
+} else {
+  // "sent" or "already_invited"; result.invite_id
+}
+```
+
+Three refusals are worth showing the organizer, each a `PartnerApiError` the client does not retry:
+
+| `code` | Status | What happened |
+| --- | --- | --- |
+| `invite_limit_reached` | 409 | The organizer has sent ten invites in 24 hours, or the event already has five open invites. |
+| `event_started` | 400 | The event's `starts_at` isn't in the future. |
+| `conflict` | 409 | This `external_event_id` belongs to another organizer. |
+
+An invite expires when the event starts, and Gelatin sends no reminder. The answer never says whether an address already has a Gelatin account: unless the DJ is in your catalog, it is `sent`.
+
+`getEventTalentInvites` lists an event's invites and where each stands. It needs `bookings:read`.
+
+```ts
+const read = await gelatin.getEventTalentInvites("event_123", { ifNoneMatch: lastEtag });
+if (read.modified) {
+  for (const invite of read.data.invites) {
+    // invite.status: "invited" | "joined" | "bookable" | "expired"
+    // invite.dj_id: the catalog id at "bookable", otherwise null
+  }
+}
+```
+
+`joined` means the DJ has a Gelatin profile but can't be booked yet, usually because payouts aren't set up. At `bookable` they are in your catalog and `dj_id` goes straight into a booking request. Before that you get back only the name and email you sent. Gelatin emails the organizer once when a DJ they invited becomes bookable, so read this while the organizer's page is open and not on a timer in the background.
+
 ### Filtering by budget
 
 `@gelatinbookings/partner-sdk/budget` exports `BUDGET_BANDS`: under $300, $300–600, $600–1,000 and $1,000+, each with a `key`, a display `label` and its cent bounds. Show them as checkboxes and pass the ticked keys as `listDjs({ budget })`; several bands return DJs in any of them, and no bands means any budget.
