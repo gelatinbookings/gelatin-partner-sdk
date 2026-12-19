@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gelatin Partner DJ Booking API",
-    "version": "0.1.0-alpha.11",
+    "version": "0.1.0-alpha.12",
     "description": "Partner-scoped HTTP API for listing Gelatin DJs, submitting booking requests, handing organizers to Gelatin's hosted booking page, and reading booking status. Pre-release: the contract may change before 1.0."
   },
   "x-contract-status": "pre-release",
