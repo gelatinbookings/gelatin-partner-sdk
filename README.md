@@ -31,10 +31,12 @@ Not using JavaScript? Every call is a plain HTTPS request with JSON, described i
 ## Install
 
 ```sh
-npm install github:gelatinbookings/gelatin-partner-sdk#v0.1.0-alpha.11
+npm install @gelatinbookings/partner-sdk
 ```
 
-Requires Node.js 20 or later. The package builds itself on install.
+Or with pnpm, yarn or bun: `pnpm add @gelatinbookings/partner-sdk`. Requires Node.js 20 or later.
+
+While the package is in alpha, pin an exact version, for example `@gelatinbookings/partner-sdk@0.1.0-alpha.12`. Releases are published to npm from this repository's GitHub Actions, with provenance. Installing from a GitHub tag (`github:gelatinbookings/gelatin-partner-sdk#v0.1.0-alpha.12`) still works.
 
 ## Configure
 

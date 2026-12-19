@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.12
+
+No change to any call or type. The package is now on npm:
+
+```sh
+npm install @gelatinbookings/partner-sdk
+```
+
+- Published from GitHub Actions with npm provenance, so each release can be traced to the commit and workflow that built it.
+- Installing from a GitHub tag still works.
+- `examples/nextjs` installs the package from npm, and moves to Next.js 16.4.6, which fixes the advisories against 16.4.1.
+
 ## 0.1.0-alpha.11
 
 Additive: every call and field from alpha.10 works as before, and no field was removed or changed type or value. Two new calls let an organizer invite a DJ who isn't in your catalog and follow the invite until the DJ can be booked.
